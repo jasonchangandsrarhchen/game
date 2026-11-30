@@ -562,6 +562,47 @@ function fireGroundBombard(u,x,y,dt){
   bullets.push({x:u.x+Math.cos(u.facing)*muzzle,y:u.y+Math.sin(u.facing)*muzzle,tx:x,ty:y,team:u.team,source:u.id,damage:damage,speed:u.type==='artillery'?260:230,type:u.type,splash:splash});
  }
 }
+function getSurroundSlot(u,t,d){
+ var role=(u.combat&&u.combat.role)||d.role||((d.range||0)<=40?'melee':'ranged');
+ var siege=d.kind==='artillery'||(d.range||0)>=260;
+ var category=siege?'siege':role==='melee'?'melee':'ranged';
+ var range=u.attackRange||d.range||30;
+ var bucket=Math.round(range/10);
+ var group=units.filter(function(v){
+  if(!v||v.hp<=0||v.team!==u.team||!v.order||v.order.type!=='attack'||!v.order.surround||v.order.target!==t.id)return false;
+  var vd=defs[v.type]||{},vr=(v.combat&&v.combat.role)||vd.role||((vd.range||0)<=40?'melee':'ranged');
+  var vc=(vd.kind==='artillery'||(vd.range||0)>=260)?'siege':vr==='melee'?'melee':'ranged';
+  return vc===category&&Math.round((v.attackRange||vd.range||30)/10)===bucket;
+ }).sort(function(a,b){return a.id-b.id;});
+ var index=group.indexOf(u);if(index<0)index=0;
+ var ownRadius=(u.type==='tank'||u.type==='heavy'||u.type==='raider'||u.type==='nomad_lancer')?17:12;
+ var targetRadius=(t.type==='tank'||t.type==='heavy'||t.type==='raider'||t.type==='nomad_lancer')?17:12;
+ var minRadius=ownRadius+targetRadius+5,spacing=category==='melee'?25:29;
+ var radii=[];
+ if(category==='melee'){
+  var front=Math.max(minRadius,Math.min(range-3,28));
+  radii.push(front);
+  for(var mr=1;mr<20;mr++)radii.push(front+mr*spacing);
+ }else{
+  var base=Math.max(minRadius+8,Math.min(range-10,category==='siege'?range*.78:range*.66));
+  radii.push(base);
+  for(var rr=1;rr<20;rr++){
+   var inner=base-rr*spacing,outer=base+rr*spacing;
+   if(inner>=minRadius)radii.push(inner);
+   if(outer<=range-8)radii.push(outer);
+  }
+  for(var sr=1;sr<20;sr++)radii.push(Math.max(minRadius,range-5)+sr*spacing);
+ }
+ var ring=0,slot=index,capacity=1;
+ while(ring<radii.length){
+  capacity=Math.max(1,Math.floor(2*Math.PI*radii[ring]/spacing));
+  if(slot<capacity)break;
+  slot-=capacity;ring++;
+ }
+ if(ring>=radii.length)ring=radii.length-1;
+ var radius=radii[ring],angle=(slot/Math.max(1,Math.floor(2*Math.PI*radius/spacing)))*Math.PI*2;
+ return{x:t.x+Math.cos(angle)*radius,y:t.y+Math.sin(angle)*radius,range:range,category:category};
+}
 function updateUnit(u,dt){
 u.fireAnim=Math.max(0,(u.fireAnim||0)-dt);u.moving=false;
 var d=defs[u.type];
@@ -601,12 +642,10 @@ if(u.team!=='p'){
 }
 if(u.team!=='p'&&u.order&&u.order.type==='attack'&&t&&t.kind==='unit'&&!teamCanSee(u.team,t.x,t.y)){u.order=null;t=null;}
 if(u.team==='p'&&u.order&&u.order.type==='attack'&&t&&t.kind==='unit'&&u.order.surround){
- var surroundGroup=units.filter(v=>v&&v.hp>0&&v.team===u.team&&v.order&&v.order.type==='attack'&&v.order.target===t.id&&v.order.surround).sort((a,b)=>a.id-b.id);
- var surroundIndex=surroundGroup.indexOf(u),surroundCount=Math.max(1,surroundGroup.length),unitRole=(u.combat&&u.combat.role)||d.role||'ranged',unitRange=u.attackRange||d.range||0;
- var ringRadius=unitRange<=40?Math.max(9,Math.min(26,unitRange*.82)):Math.max(35,Math.min(unitRange*.78,unitRange-12));
- var ringAngle=(surroundIndex<0?0:surroundIndex)*Math.PI*2/surroundCount;
- var ringX=t.x+Math.cos(ringAngle)*ringRadius,ringY=t.y+Math.sin(ringAngle)*ringRadius;
- if(dist(u,{x:ringX,y:ringY})>9)moveTo(u,ringX,ringY,dt);else shoot(u,t,d,dt);
+ var slot=getSurroundSlot(u,t,d),slotDistance=dist(u,slot),targetDistance=dist(u,t);
+ if(slotDistance>8)moveTo(u,slot.x,slot.y,dt);
+ else if(targetDistance<=slot.range)shoot(u,t,d,dt);
+ else{u.moving=false;u.vx=0;u.vy=0;}
  return;
 }
 if(t&&t.hp>0){if(u.team!=='p'&&rangedTactics(u,t,dt)){}else shoot(u,t,d,dt);}else if(u.order&&u.order.type==='attack')u.order=null;
