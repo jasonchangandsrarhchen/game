@@ -1176,19 +1176,24 @@ buildings.filter(b=>b.team==='p'||fogCanSee(b.x,b.y)).forEach(styleBuilding);
 
 /* ===== Faction labels ===== */
 var factionLabels=[
- {team:'p',name:'藍方・玩家',x:180*MAP_SCALE,y:112*MAP_SCALE,color:'#68c5e4'},
- {team:'e',name:'紅方・AI 1',x:1320*MAP_SCALE,y:112*MAP_SCALE,color:'#ec7568'},
- {team:'n',name:'紫方・AI 2',x:180*MAP_SCALE,y:724*MAP_SCALE,color:'#b99be8'},
- {team:'s',name:'金方・AI 3',x:1320*MAP_SCALE,y:724*MAP_SCALE,color:'#f0c45c'},
- {team:'z',name:'中立領地・遺跡守軍',x:750*MAP_SCALE,y:430*MAP_SCALE,color:'#d8d2b5'}
+ {team:'p',name:'藍方・玩家',color:'#68c5e4'},
+ {team:'e',name:'紅方・AI 1',color:'#ec7568'},
+ {team:'n',name:'紫方・AI 2',color:'#b99be8'},
+ {team:'s',name:'金方・AI 3',color:'#f0c45c'},
+ {team:'z',name:'中立領地・遺跡守軍',color:'#d8d2b5'}
 ];
 factionLabels.forEach(f=>{
-  var alive=f.team==='z'?units.some(u=>u.team==='z'&&u.hp>0):buildings.some(b=>b.team===f.team&&b.type==='hq')||units.some(u=>u.team===f.team&&u.type==='worker'&&u.hp>0)||buildings.some(b=>b.team===f.team&&(b.queue||[]).some(q=>q.type==='worker'));
+  var hq=f.team==='z'?null:buildings.find(b=>b.team===f.team&&b.type==='hq'&&b.hp>0);
+  var alive=f.team==='z'?units.some(u=>u.team==='z'&&u.hp>0):!!hq||units.some(u=>u.team===f.team&&u.type==='worker'&&u.hp>0)||buildings.some(b=>b.team===f.team&&(b.queue||[]).some(q=>q.type==='worker'));
+  var anchor=f.team==='z'?{x:W/2,y:H/2-NEUTRAL_RADIUS*.78}:hq?{x:hq.x,y:hq.y-105*MAP_SCALE}:null;
+  if(!anchor)return;
+  var labelX=anchor.x,labelY=anchor.y;
+  var projected=worldToScreen(labelX,labelY);labelX=projected.x;labelY=projected.y;
   ctx.save();ctx.font='bold 18px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
   var label=f.name+(alive?'':'（已淘汰）');var w=ctx.measureText(label).width+22;
-  ctx.fillStyle='rgba(8,16,22,.9)';ctx.fillRect(f.x-w/2,f.y-15,w,30);
-  ctx.strokeStyle=f.color;ctx.lineWidth=2;ctx.strokeRect(f.x-w/2,f.y-15,w,30);
-  ctx.fillStyle=f.color;ctx.fillText(label,f.x,f.y);ctx.restore();
+  ctx.fillStyle='rgba(8,16,22,.9)';ctx.fillRect(labelX-w/2,labelY-15,w,30);
+  ctx.strokeStyle=f.color;ctx.lineWidth=2;ctx.strokeRect(labelX-w/2,labelY-15,w,30);
+  ctx.fillStyle=f.color;ctx.fillText(label,labelX,labelY);ctx.restore();
 });
 
 /* ===== Units (race + type distinct silhouettes) ===== */
