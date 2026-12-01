@@ -91,7 +91,7 @@ var mini=document.getElementById('minimap'),mctx=mini.getContext('2d');
    Original gameplay & balance intentionally preserved.
 ============================================== */
 var MAP_SCALE=2.8,W=4200,H=2800,FOG_CELL=50,FOG_COLS=84,FOG_ROWS=56,fogSeen=new Uint8Array(4704),fogNow=new Uint8Array(4704),fogTimer=0,scaleX=1,scaleY=1,pixelRatio=1,ox=0,oy=0,cameraZoom=1,cameraBaseX=1,cameraBaseY=1,cameraPanX=0,cameraPanY=0,panDrag=null,spacePan=false,paused=true,speed=1,started=false,gameOver=false,last=0,acc=0,selected=[],placing=null,wallStart=null,drag=null,neutralSites=[],NEUTRAL_CENTER_X=W/2,NEUTRAL_CENTER_Y=H/2,NEUTRAL_RADIUS=330*MAP_SCALE;
-var movementFormation='square',movementSpeedMode='individual';
+var movementFormation='square',movementSpeedMode='individual',terrainCache=null,aiAccumulator=0;
 var selectedRace='engineers',teamRaces={p:'engineers',e:'ironclad',n:'rangers',s:'nomads'};
 var raceDefs={engineers:{name:'工匠聯盟',bonus:'村民採集 +35%、建造維修 +40%；建築耐久 +35%',gather:1.35,building:1.35,workerBuild:1.4,attack:1,speed:1,unique:'warden',unitName:'齒輪守衛',unitDesc:'高耐久近戰衛士；擅長守住陣線',uniqueStats:{hp:1.18,damage:1.08,speed:.94}},ironclad:{name:'鋼鐵帝國',bonus:'近戰單位傷害 +35%、生命 +20%；遠程較弱',gather:1,building:1,attack:1,speed:1,meleeDamage:1.35,meleeHp:1.2,rangedDamage:.92,unique:'breaker',unitName:'攻城破陣者',unitDesc:'重甲近戰兵；對建築造成額外破壞',uniqueStats:{hp:1.28,damage:1.18,speed:.86}},rangers:{name:'遊俠議會',bonus:'遠程單位傷害 +30%、射程 +18%；近戰較弱',gather:1,building:1,attack:1,speed:1,rangedDamage:1.3,rangedRange:1.18,meleeDamage:.88,unique:'marksman',unitName:'暮影神射手',unitDesc:'超遠射程、高單發傷害；但生命低且造價昂貴',uniqueStats:{hp:.9,damage:1.16,range:1.12,rate:1.05}},nomads:{name:'荒原游牧',bonus:'全軍移動速度 +35%；攻擊敵方單位造成傷害時，有 35% 機率掠奪 3–8 點隨機資源',gather:1.08,building:1,attack:1,speed:1.35,unique:'raider',unitName:'沙塵掠襲者',unitDesc:'高速近戰突擊騎兵；擅長快速拆除後排設施',uniqueStats:{hp:.92,damage:1.12,speed:1.22}}};
 var techDefs={
@@ -928,7 +928,7 @@ function evadeIncomingSiegeFire(dt){
  });
 }
 function tick(dt){
-elapsed+=dt;enemyAI(dt);updateFog(dt);
+elapsed+=dt;aiAccumulator+=dt;if(aiAccumulator>=.5){enemyAI(aiAccumulator);aiAccumulator=0;}updateFog(dt);
 units.slice().forEach(u=>{if(u.hp>0)updateUnit(u,dt)});
 evadeIncomingSiegeFire(dt);
 buildings.slice().forEach(b=>{if(b.hp>0)updateBuilding(b,dt)});var teams=['p','e','n','s','z'];
@@ -977,23 +977,28 @@ function draw(){
 ctx.setTransform(pixelRatio,0,0,pixelRatio,0,0);
 var r=stage.getBoundingClientRect();ctx.clearRect(0,0,r.width,r.height);ctx.save();ctx.translate(ox,oy);ctx.scale(scaleX,scaleY);
 
-/* ===== Terrain (richer base + subtle regional tint) ===== */
-var grd=ctx.createLinearGradient(0,0,W,H);
-grd.addColorStop(0,'#1e3328');grd.addColorStop(.35,'#243a2c');grd.addColorStop(.65,'#2a3d2e');grd.addColorStop(1,'#1f3026');
-ctx.fillStyle=grd;ctx.fillRect(0,0,W,H);
-// soft regional accents toward each corner
-var accents=[{x:0,y:0,c:'rgba(40,90,110,.12)'},{x:W,y:0,c:'rgba(110,45,40,.12)'},{x:0,y:H,c:'rgba(70,50,110,.11)'},{x:W,y:H,c:'rgba(110,85,35,.12)'}];
-accents.forEach(a=>{var g=ctx.createRadialGradient(a.x,a.y,0,a.x,a.y,520);g.addColorStop(0,a.c);g.addColorStop(1,'rgba(0,0,0,0)');ctx.fillStyle=g;ctx.fillRect(0,0,W,H)});
-// subtle grass noise
-for(var x=0;x<W;x+=42)for(var y=0;y<H;y+=42){
-  if(((x+y*3)%11)===0){ctx.fillStyle='rgba(90,130,80,.07)';ctx.fillRect(x+6,y+8,4,3)}
-  if(((x*2+y)%17)===0){ctx.fillStyle='rgba(50,70,45,.06)';ctx.beginPath();ctx.arc(x+18,y+14,2,0,7);ctx.fill()}
+/* ===== Cached static terrain =====
+   The map floor never changes. Rasterize it once instead of rebuilding
+   thousands of grass marks and gradients on every frame. */
+if(!terrainCache){
+ var terrainCanvas=document.createElement('canvas');
+ terrainCanvas.width=W;terrainCanvas.height=H;
+ var terrainCtx=terrainCanvas.getContext('2d');
+ var grd=terrainCtx.createLinearGradient(0,0,W,H);
+ grd.addColorStop(0,'#1e3328');grd.addColorStop(.35,'#243a2c');grd.addColorStop(.65,'#2a3d2e');grd.addColorStop(1,'#1f3026');
+ terrainCtx.fillStyle=grd;terrainCtx.fillRect(0,0,W,H);
+ var accents=[{x:0,y:0,c:'rgba(40,90,110,.12)'},{x:W,y:0,c:'rgba(110,45,40,.12)'},{x:0,y:H,c:'rgba(70,50,110,.11)'},{x:W,y:H,c:'rgba(110,85,35,.12)'}];
+ accents.forEach(function(a){var g=terrainCtx.createRadialGradient(a.x,a.y,0,a.x,a.y,520);g.addColorStop(0,a.c);g.addColorStop(1,'rgba(0,0,0,0)');terrainCtx.fillStyle=g;terrainCtx.fillRect(0,0,W,H)});
+ for(var tx=0;tx<W;tx+=42)for(var ty=0;ty<H;ty+=42){
+  if(((tx+ty*3)%11)===0){terrainCtx.fillStyle='rgba(90,130,80,.07)';terrainCtx.fillRect(tx+6,ty+8,4,3)}
+  if(((tx*2+ty)%17)===0){terrainCtx.fillStyle='rgba(50,70,45,.06)';terrainCtx.beginPath();terrainCtx.arc(tx+18,ty+14,2,0,7);terrainCtx.fill()}
+ }
+ terrainCtx.fillStyle='rgba(60,70,45,.25)';terrainCtx.fillRect(W/2-28,0,56,H);
+ terrainCtx.fillStyle='rgba(90,100,60,.15)';terrainCtx.fillRect(W/2-8,0,16,H);
+ terrainCtx.save();terrainCtx.setLineDash([18,12]);terrainCtx.strokeStyle='rgba(220,214,180,.32)';terrainCtx.lineWidth=4;terrainCtx.beginPath();terrainCtx.arc(NEUTRAL_CENTER_X,NEUTRAL_CENTER_Y,NEUTRAL_RADIUS,0,Math.PI*2);terrainCtx.stroke();terrainCtx.restore();
+ terrainCache=terrainCanvas;
 }
-// center contested strip
-ctx.fillStyle='rgba(60,70,45,.25)';ctx.fillRect(W/2-28,0,56,H);
-ctx.fillStyle='rgba(90,100,60,.15)';ctx.fillRect(W/2-8,0,16,H);
-// 中央中立領地邊界（尚未探索的區域仍會被戰爭迷霧遮住）。
-ctx.save();ctx.setLineDash([18,12]);ctx.strokeStyle='rgba(220,214,180,.32)';ctx.lineWidth=4;ctx.beginPath();ctx.arc(NEUTRAL_CENTER_X,NEUTRAL_CENTER_Y,NEUTRAL_RADIUS,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.restore();
+ctx.drawImage(terrainCache,0,0);
 
 /* ===== Resources: meat, timber, gold ===== */
 nodes.filter(n=>fogWasSeen(n.x,n.y)).forEach(n=>{ctx.save();ctx.translate(n.x,n.y);if(n.type==='food'){ctx.fillStyle='#a88a54';ctx.beginPath();ctx.ellipse(0,2,19,12,0,0,7);ctx.fill();ctx.fillStyle='#c8aa70';ctx.beginPath();ctx.ellipse(9,-7,9,8,0,0,7);ctx.fill();ctx.fillStyle='#7a5935';ctx.beginPath();ctx.moveTo(12,-13);ctx.lineTo(7,-23);ctx.lineTo(16,-17);ctx.lineTo(21,-23);ctx.lineTo(20,-12);ctx.fill();ctx.fillStyle='#302820';ctx.beginPath();ctx.arc(12,-8,1.8,0,7);ctx.fill();ctx.fillStyle='#6c4a2c';ctx.fillRect(-15,8,5,9);ctx.fillRect(7,8,5,9)}else if(n.type==='wood'){ctx.fillStyle='#1a3a28';ctx.beginPath();ctx.arc(0,2,20,0,7);ctx.fill();ctx.fillStyle='#2d6a42';ctx.beginPath();ctx.arc(-6,-6,14,0,7);ctx.fill();ctx.fillStyle='#3d8a55';ctx.beginPath();ctx.arc(5,-10,12,0,7);ctx.fill();ctx.fillStyle='#5a3a22';ctx.fillRect(-3.5,4,7,16)}else{ctx.fillStyle='#4a5058';ctx.beginPath();ctx.moveTo(-18,12);ctx.lineTo(-12,-14);ctx.lineTo(4,-20);ctx.lineTo(20,6);ctx.lineTo(8,16);ctx.closePath();ctx.fill();ctx.fillStyle='#c9a050';ctx.beginPath();ctx.moveTo(-9,4);ctx.lineTo(-3,-10);ctx.lineTo(8,-8);ctx.lineTo(12,8);ctx.closePath();ctx.fill();ctx.fillStyle='#f5d878';ctx.fillRect(-4,-8,7,5);ctx.fillRect(3,0,5,4)}ctx.restore()});
@@ -1335,7 +1340,7 @@ if(mctx){
 }
 }
 var mouse={x:700,y:500};canvas.addEventListener('mousemove',e=>{var p=screenToWorld(e.clientX,e.clientY);mouse=p});
-function frame(t){var dt=Math.min(.05,(t-last)/1000||0);last=t;try{if(!paused&&!gameOver){acc+=dt*speed;var steps=0;while(acc>=.05&&steps<8&&!paused&&!gameOver){try{tick(.05)}catch(err){paused=true;acc=0;console.error('RTS tick error:',err);log('遊戲已安全暫停：'+(err&&err.message?err.message:String(err))+'。請回報此訊息。');document.getElementById('pauseTag').style.display='block';document.getElementById('pause').textContent='▶ 繼續';break}acc-=.05;steps++}}try{draw()}catch(err){paused=true;console.error('RTS draw error:',err);try{if(typeof ctx.reset==='function')ctx.reset();else ctx.setTransform(1,0,0,1,0,0)}catch(resetErr){console.error('Canvas recovery failed:',resetErr)}log('畫面繪製錯誤：'+(err&&err.message?err.message:String(err))+'。已重置畫布狀態，請回報此訊息。');} }catch(err){paused=true;console.error('RTS frame error:',err);log('遊戲主迴圈錯誤：'+(err&&err.message?err.message:String(err))+'。');}requestAnimationFrame(frame)}
+function frame(t){var minFrameInterval=paused?66:33;if(t-lastRender<minFrameInterval){requestAnimationFrame(frame);return;}lastRender=t;var dt=Math.min(.05,(t-last)/1000||0);last=t;try{if(!paused&&!gameOver){acc+=dt*speed;var steps=0;while(acc>=.05&&steps<8&&!paused&&!gameOver){try{tick(.05)}catch(err){paused=true;acc=0;console.error('RTS tick error:',err);log('遊戲已安全暫停：'+(err&&err.message?err.message:String(err))+'。請回報此訊息。');document.getElementById('pauseTag').style.display='block';document.getElementById('pause').textContent='▶ 繼續';break}acc-=.05;steps++}}try{draw()}catch(err){paused=true;console.error('RTS draw error:',err);try{if(typeof ctx.reset==='function')ctx.reset();else ctx.setTransform(1,0,0,1,0,0)}catch(resetErr){console.error('Canvas recovery failed:',resetErr)}log('畫面繪製錯誤：'+(err&&err.message?err.message:String(err))+'。已重置畫布狀態，請回報此訊息。');} }catch(err){paused=true;console.error('RTS frame error:',err);log('遊戲主迴圈錯誤：'+(err&&err.message?err.message:String(err))+'。');}requestAnimationFrame(frame)}
 var racePicker=document.createElement('div');racePicker.id='racePicker';racePicker.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:16px 0';
 Object.keys(raceDefs).forEach(key=>{var r=raceDefs[key],card=document.createElement('button');card.type='button';card.style.cssText='text-align:left;white-space:normal;padding:12px;border:2px solid '+(key===selectedRace?'#f4cf70':'#536477')+';background:'+(key===selectedRace?'#344a5a':'#202e3b')+';color:#fff;border-radius:10px';card.innerHTML='<b>'+r.name+'</b><div style="font-size:12px;margin:6px 0;color:#f4cf70">'+r.bonus+'</div><div style="font-size:12px">專屬兵種：'+r.unitName+' — '+r.unitDesc+'</div>';card.onclick=()=>{selectedRace=key;racePicker.querySelectorAll('button').forEach(el=>el.style.borderColor='#536477');card.style.borderColor='#f4cf70'};racePicker.appendChild(card)});
 document.querySelector('#overlay .modal').insertBefore(racePicker,document.getElementById('start'));
