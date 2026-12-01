@@ -3,7 +3,13 @@ const path = require("node:path");
 
 const APP_ID = "com.frontiercommand.game";
 
-if (process.platform === "win32") app.setAppUserModelId(APP_ID);
+if (process.platform === "win32") {
+  app.setAppUserModelId(APP_ID);
+  // Prefer the discrete GPU (e.g. GeForce 940M) for Chromium's compositing.
+  // Electron keeps hardware acceleration enabled by default; this hint helps
+  // Windows laptops avoid selecting the integrated GPU when both are present.
+  app.commandLine.appendSwitch("force_high_performance_gpu");
+}
 
 // Keep portable-build saves beside the EXE, so moving the game folder keeps
 // the save data with it. Fall back to the normal per-user app-data location.
